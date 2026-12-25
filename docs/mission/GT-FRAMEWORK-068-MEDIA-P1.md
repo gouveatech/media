@@ -2,15 +2,15 @@
 
 ## Retomada
 
-- Feito: núcleo Media sobre Storage, UI e Assets; suíte local, auditoria e sete viewports Chrome passaram.
+- Feito: núcleo Media publicado em `main`; suíte local, auditoria e sete viewports Chrome passaram.
 - Decisão: GD é o único backend desta P1; EXIF é removido por reencode; o picker funciona sem JavaScript.
-- Bloqueio atual: primeiro push e CI pública pendentes; não há tag, Release nem cadastro Packagist.
-- Próximo passo: publicar `main`, confirmar a matriz CI e registrar os SHAs finais e o catálogo ADM.
+- Bloqueio atual: nenhum dentro da P1; não há tag, Release nem cadastro Packagist.
+- Próximo passo: auditoria independente P2 pelo Claudinho.
 
-## Veredito provisório
+## Veredito
 
-**MEDIA P1 IMPLEMENTADA LOCALMENTE; HOMOLOGAÇÃO NO GITHUB PENDENTE.** A P1 não cria tag, GitHub Release ou
-cadastro Packagist. Os 42 pacotes públicos permanecem inalterados.
+**MEDIA P1 IMPLEMENTADA E HOMOLOGADA NO GITHUB.** Esta P1 não cria tag, GitHub Release ou cadastro Packagist. Os 42
+pacotes públicos permanecem inalterados.
 
 ## Escopo implementado
 
@@ -46,7 +46,7 @@ Executado no candidato local final com PHP 8.5.13 no Windows:
 | `composer audit --locked` | audit online aprovado; sem advisories |
 | MediaPicker Chrome, CSP, 7 larguras e fallback sem JS | aprovado em 1920, 1440, 1024, 768, 430, 390 e 360 CSS px; 7 assertions em cada processo isolado |
 | Code Audit `scan` e `git-meta` | `scan --changed` e `scan . --fail-on low`: 43 arquivos, zero achados; `git-meta` após commit |
-| GitHub CI PHP 8.1–8.5, Ubuntu/Windows | pendente |
+| GitHub CI PHP 8.1–8.5, Ubuntu/Windows | run [51849161432](https://github.com/gouveatech/media/actions/runs/51849161432), 25/25 jobs aprovados |
 
 ## Riscos e limites
 
@@ -58,6 +58,11 @@ Executado no candidato local final com PHP 8.5.13 no Windows:
 - As verificações automatizadas do picker não certificam WCAG e não substituem testes com leitor de tela ou teclado
   físico.
 
-## SHAs e CI
+## Publicação P1
 
-Preencher depois do primeiro push e da execução pública. Não criar tag, Release ou versão Packagist nesta missão.
+- Repositório canônico: [gouveatech/media](https://github.com/gouveatech/media), branch `main`.
+- SHA funcional publicado: `093c071cf8fac55c554d68b93347f51f34f4d2ab`.
+- CI do SHA funcional: [51849161432](https://github.com/gouveatech/media/actions/runs/51849161432), concluída com sucesso em 25/25 jobs: 10 combinações PHP 8.1–8.5 × Ubuntu/Windows, 14 verificações Chrome (7 larguras × 2 sistemas) e Code Audit/git-meta.
+- `git-meta` local com a política oficial e a CI pública aprovaram a autoria e os metadados.
+- Nenhuma tag ou Release foi criada; o Packagist continua sem o pacote Media e a contagem pública permanece em 42.
+- A matriz foi confirmada em jobs isolados por largura porque o Chrome headless do Windows limita a janela nativa; o teste usa o DevTools Protocol para impor o viewport CSS exato.
