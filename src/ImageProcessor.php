@@ -50,6 +50,9 @@ final class ImageProcessor
         if (!is_array($info) || $info['mime'] !== $detectedMime) {
             throw new InvalidMediaException('The image signature and decoded image format do not agree.');
         }
+        if (!self::gdSupports(self::MIME_TO_FORMAT[$detectedMime])) {
+            throw new MediaProcessingUnavailableException('This GD build cannot decode ' . $detectedMime . ' images.');
+        }
         $sourceWidth = $info[0];
         $sourceHeight = $info[1];
         $this->assertDimensions($sourceWidth, $sourceHeight, 'input');
@@ -187,8 +190,8 @@ final class ImageProcessor
 
     private function encode(GdImage $image, ImageFormat $format, int $quality): string
     {
-        if ($format === ImageFormat::Webp && (!function_exists('imagewebp') || !(gd_info()['WebP Support'] ?? false))) {
-            throw new MediaProcessingUnavailableException('This GD build does not support WebP encoding.');
+        if (!self::gdSupports($format)) {
+            throw new MediaProcessingUnavailableException('This GD build does not support ' . (string) $format->mimeType() . ' encoding.');
         }
         // Encode into a temporary stream: GD writes JPEG and PNG straight to it, and an oversized result is
         // rejected by size before it is ever loaded into PHP memory.
@@ -223,6 +226,19 @@ final class ImageProcessor
         }
 
         return $bytes;
+    }
+
+    /** Whether the installed GD build reads and writes the format; WebP and JPEG are optional GD features. */
+    private static function gdSupports(ImageFormat $format): bool
+    {
+        $info = gd_info();
+
+        return match ($format) {
+            ImageFormat::Jpeg => function_exists('imagejpeg') && (bool) ($info['JPEG Support'] ?? false),
+            ImageFormat::Png => function_exists('imagepng') && (bool) ($info['PNG Support'] ?? false),
+            ImageFormat::Webp => function_exists('imagewebp') && (bool) ($info['WebP Support'] ?? false),
+            ImageFormat::Source => false,
+        };
     }
 
     private function assertDimensions(int $width, int $height, string $kind): void

@@ -18,5 +18,7 @@
   encoded image is size-checked in a temporary stream before it is read into memory. A 4000x3000 photo now fits
   the default limits.
 - MediaPicker legends, labels and alternative text reject C1 controls and text made only of invisible characters.
+- An input format that the installed GD build cannot decode (WebP and JPEG are optional GD features) is reported as
+  `MediaProcessingUnavailableException` before decoding, instead of `InvalidMediaException`.
 - The picker stylesheet uses Design System color tokens (with the previous colors as fallbacks), so it follows the
   light and dark themes.
