@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace GouveaTech\Media;
 
+use GouveaTech\Media\Internal\MediaText;
 use GouveaTech\Ui\Html\UrlPolicy;
 use InvalidArgumentException;
 
@@ -17,13 +18,10 @@ final class MediaChoice
         if (preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/D', $value) !== 1) {
             throw new InvalidArgumentException('A media choice value must be a short stable identifier.');
         }
-        foreach ([$label, $alt] as $text) {
-            if (preg_match('//u', $text) !== 1 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $text) === 1) {
-                throw new InvalidArgumentException('Media labels and alternative text must be valid, printable UTF-8.');
-            }
-        }
-        if (trim($label) === '' || strlen($label) > 240 || strlen($alt) > 500) {
-            throw new InvalidArgumentException('Media labels must be non-empty and within their documented size limits.');
+        if (!MediaText::isValid($label, 240, false) || !MediaText::isValid($alt, 500, true)) {
+            throw new InvalidArgumentException(
+                'Media labels and alternative text must be valid, printable, visible UTF-8 within their size limits.',
+            );
         }
         UrlPolicy::assertAllowed($previewUrl);
     }

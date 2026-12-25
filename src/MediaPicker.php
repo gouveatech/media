@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace GouveaTech\Media;
 
+use GouveaTech\Media\Internal\MediaText;
 use GouveaTech\Ui\Html\Attributes;
 use GouveaTech\Ui\Html\Element;
 use GouveaTech\Ui\Html\TrustedHtml;
@@ -23,11 +24,7 @@ final class MediaPicker
         if (preg_match('/\A[A-Za-z][A-Za-z0-9_-]{0,63}\z/D', $name) !== 1) {
             throw new InvalidArgumentException('Media picker field names must be simple HTML form identifiers.');
         }
-        if (preg_match('//u', $legend) !== 1
-            || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $legend) === 1
-            || trim($legend) === ''
-            || strlen($legend) > 240
-        ) {
+        if (!MediaText::isValid($legend, 240, false)) {
             throw new InvalidArgumentException('A media picker legend must be non-empty UTF-8 within 240 bytes.');
         }
         if (!array_is_list($choices) || count($choices) > 100) {

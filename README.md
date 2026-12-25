@@ -31,7 +31,13 @@ $media = (new MediaUploadService())->storeImage(
 The upload name and HTTP `Content-Type` are informational only. The Storage upload contract checks the bytes with
 `ext-fileinfo`. JPEG, PNG and WebP are accepted for image processing. The processor removes metadata by decoding
 and re-encoding; JPEG EXIF orientation is applied before re-encoding. It enforces input bytes, dimensions, pixel
-count, output bytes and a bounded working-memory estimate before decoding.
+count, output bytes and a working-memory estimate before decoding. The estimate follows GD's real allocations and is
+checked against both `MediaLimits::$maxWorkingBytes` and the PHP `memory_limit`, so an image that does not fit is
+refused with `MediaLimitException` rather than a fatal error. Truncated JPEG files are rejected.
+
+A failed write is never cleaned up by deleting the destination, because the failure does not prove that this call
+created the object there. Storage backends with atomic writes leave nothing behind; with a backend that does not
+report atomic writes, `MediaStorageException` names the path that may hold a partial object.
 
 The generic `storeFile()` method accepts a caller-owned `Storage\Upload\UploadPolicy`, so this package does not
 duplicate the file allow-list or malware scanner contracts from Storage. Storage scans are fail-closed. Apps should

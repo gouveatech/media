@@ -4,8 +4,19 @@
 
 - `MediaUploadService` composes the stable Storage upload and file contracts. Generic files use the caller's
   `UploadPolicy`; images are captured after Storage validation and before any persistent write.
-- `ImageProcessor` checks byte signatures, format agreement, dimensions and resource budgets, applies JPEG
-  orientation, performs crop/resize, then encodes with GD. Re-encoding removes EXIF and other source metadata.
+- `ImageProcessor` checks byte signatures, format agreement, JPEG completeness, dimensions, the crop rectangle on
+  the oriented size and the working-memory estimate before decoding. It then applies JPEG orientation, performs
+  crop/resize, releases the source and encodes with GD into a temporary stream. Re-encoding removes EXIF and other
+  source metadata.
+
+## Memory model
+
+GD's bundled allocator counts toward `memory_limit`, so an under-estimate ends in a fatal error. The estimate is the
+largest processing stage: decode (input copy, plus a full RGBA row buffer for PNG), orientation (source and rotated
+copy), resample (source and target) and encode (target, the RGBA copy made by the PNG and WebP encoders, and the
+encoded result, capped by `maxOutputBytes` because larger output is refused by size before it is read). Images are
+costed as GD allocates them, one block per row, rounded to the PHP allocator's bins, 4 KiB pages and 2 MiB chunks.
+The audit sweep in `tests/AuditRegressionTest.php` runs real subprocesses across restricted memory limits.
 - `MediaPicker` composes only UI `Attributes`, `Element`, `TrustedHtml` and a per-render `RenderScope`. It stores no
   request or tenant state.
 - `MediaAssets` registers the external picker stylesheet with the stable Assets catalog.

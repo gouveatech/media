@@ -4,15 +4,16 @@
   min-inline-size: 0;
   margin: 0;
   padding: 1rem;
-  border: 1px solid #6b7280;
+  border: 1px solid var(--gt-color-border-strong, #6b7280);
   border-radius: 0.5rem;
-  color: #1f2937;
-  background: #ffffff;
+  color: var(--gt-color-text, #1f2937);
+  background: var(--gt-color-surface, #ffffff);
 }
 
 .gt-media-picker__legend {
   max-inline-size: 100%;
   padding-inline: 0.35rem;
+  color: var(--gt-color-text, #1f2937);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -36,15 +37,15 @@
   min-inline-size: 0;
   min-block-size: 2.75rem;
   padding: 0.55rem;
-  border: 1px solid #6b7280;
+  border: 1px solid var(--gt-color-border-strong, #6b7280);
   border-radius: 0.4rem;
-  color: #1f2937;
-  background: #ffffff;
+  color: var(--gt-color-text, #1f2937);
+  background: var(--gt-color-surface-raised, #ffffff);
   cursor: pointer;
 }
 
 .gt-media-picker__choice:focus-within {
-  outline: 3px solid #005fcc;
+  outline: 3px solid var(--gt-color-focus-ring, #005fcc);
   outline-offset: 2px;
 }
 
@@ -56,14 +57,14 @@
   aspect-ratio: 4 / 3;
   border-radius: 0.25rem;
   object-fit: cover;
-  background: #e5e7eb;
+  background: var(--gt-color-surface-sunken, #e5e7eb);
 }
 
 .gt-media-picker__choice input {
   inline-size: 1.25rem;
   block-size: 1.25rem;
   margin: 0;
-  accent-color: #005fcc;
+  accent-color: var(--gt-color-action-bg, #005fcc);
 }
 
 .gt-media-picker__label {
@@ -74,7 +75,7 @@
 
 .gt-media-picker__empty {
   margin-block: 0.5rem 0;
-  color: #374151;
+  color: var(--gt-color-text-muted, #374151);
 }
 
 @media (forced-colors: active) {

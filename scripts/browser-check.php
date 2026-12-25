@@ -29,16 +29,23 @@ $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'gt-media-browser-' . bi
 if (!mkdir($directory, 0700)) {
     throw new RuntimeException('The temporary browser fixture could not be created.');
 }
+$ui = new Ui();
 $picker = (new MediaPicker())->render('asset', 'Choose a preview', [
     new MediaChoice('one', 'A media item with a deliberately long label to test wrapping at narrow widths', 'preview.svg', 'Synthetic preview'),
     new MediaChoice('two', 'Second item', 'preview.svg', 'Synthetic preview'),
-], (new Ui())->scope(idPrefix: 'media'), 'one')->toString();
-$html = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+], $ui->scope(idPrefix: 'media'), 'one')->toString();
+// A second picker on the same page must keep unique ids and an independent radio group.
+$secondPicker = (new MediaPicker())->render('cover', 'Choose a cover', [
+    new MediaChoice('cover-1', 'Cover <b>one</b>', 'preview.svg', ''),
+], $ui->scope(idPrefix: 'cover'))->toString();
+$html = '<!doctype html><html lang="en" data-gt-theme="light"><head><meta charset="utf-8">'
     . '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'self\'; script-src \'self\'; img-src \'self\'; base-uri \'none\'; form-action \'self\'">'
     . '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    . '<link rel="stylesheet" href="media-picker.css"><script src="browser-check.js" defer></script>'
-    . '</head><body><main><form action="/submit" method="get">' . $picker
+    . '<link rel="stylesheet" href="design-system.css"><link rel="stylesheet" href="media-picker.css">'
+    . '<link rel="stylesheet" href="page.css"><script src="browser-check.js" defer></script>'
+    . '</head><body><main><form action="/submit" method="get">' . $picker . $secondPicker
     . '<button type="submit">Choose</button></form></main></body></html>';
+$darkHtml = str_replace('data-gt-theme="light"', 'data-gt-theme="dark"', $html);
 $noJavascriptHtml = str_replace(
     ["script-src \'self\';", '<script src="browser-check.js" defer></script>'],
     ["script-src \'none\';", ''],
@@ -46,6 +53,11 @@ $noJavascriptHtml = str_replace(
 );
 $script = <<<'JS'
 document.addEventListener('DOMContentLoaded', () => {
+  const form = document.querySelector('form');
+  form?.addEventListener('submit', event => {
+    event.preventDefault();
+    document.documentElement.dataset.submitted = new URLSearchParams(new FormData(form)).toString();
+  });
   const root = document.querySelector('.gt-media-picker');
   const input = root?.querySelector('input[type="radio"]');
   const label = input ? document.querySelector(`label[for="${CSS.escape(input.id)}"]`) : null;
@@ -55,29 +67,46 @@ document.addEventListener('DOMContentLoaded', () => {
     const channels = rgb(color).map(channel => channel / 255).map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
     return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
   };
-  const foreground = style ? luminance(style.color) : 0;
-  const background = style ? luminance(style.backgroundColor) : 1;
-  const ratio = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  const contrastOf = (color, backgroundColor) => {
+    const foreground = luminance(color);
+    const background = luminance(backgroundColor);
+    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  };
+  const legend = root?.querySelector('legend');
+  const pageBackground = getComputedStyle(document.body).backgroundColor;
+  const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
+  const pickers = [...document.querySelectorAll('.gt-media-picker')];
   document.documentElement.dataset.browserResult = JSON.stringify({
     innerWidth: window.innerWidth,
     scrollWidth: document.documentElement.scrollWidth,
     labelled: Boolean(input && label && label.control === input),
     keyboardFocusable: Boolean(input && input.tabIndex >= 0),
-    contrast: ratio,
+    contrast: style ? contrastOf(style.color, style.backgroundColor) : 0,
+    legendPageContrast: legend ? contrastOf(getComputedStyle(legend).color, pageBackground) : 0,
+    legendFieldsetContrast: legend ? contrastOf(getComputedStyle(legend).color, getComputedStyle(root).backgroundColor) : 0,
+    darkPage: luminance(pageBackground) < 0.05,
+    pickers: pickers.length,
+    uniqueIds: ids.length > 0 && new Set(ids).size === ids.length,
+    independentGroups: pickers.length === 2 && pickers[0].querySelector('input').name !== pickers[1].querySelector('input').name,
+    escapedLabel: pickers[1]?.querySelector('.gt-media-picker__label')?.textContent === 'Cover <b>one</b>',
     form: Boolean(root?.closest('form') && root.closest('form')?.querySelector('button[type="submit"]'))
   });
 });
 JS;
 $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><rect width="32" height="24" fill="#356699"/></svg>';
 $css = file_get_contents(dirname(__DIR__) . '/resources/media-picker.css');
-if (!is_string($css)) {
-    throw new RuntimeException('The MediaPicker stylesheet fixture could not be read.');
+$designSystem = file_get_contents(dirname(__DIR__) . '/vendor/gouveatech/design-system/dist/gouveatech-design-system.css');
+if (!is_string($css) || !is_string($designSystem)) {
+    throw new RuntimeException('The MediaPicker or Design System stylesheet fixture could not be read.');
 }
 foreach ([
     'index.html' => $html,
+    'index-dark.html' => $darkHtml,
     'index-nojs.html' => $noJavascriptHtml,
     'browser-check.js' => $script,
     'media-picker.css' => $css,
+    'design-system.css' => $designSystem,
+    'page.css' => "body { margin: 0.5rem; color: var(--gt-color-text); background: var(--gt-color-page); }\n",
     'preview.svg' => $svg,
 ] as $filename => $contents) {
     if (file_put_contents($directory . DIRECTORY_SEPARATOR . $filename, $contents) !== strlen($contents)) {
@@ -94,7 +123,12 @@ if (!is_string($address) || !str_contains($address, ':')) {
     throw new RuntimeException('The local browser test port could not be resolved.');
 }
 $port = (int) substr((string) $address, strrpos((string) $address, ':') + 1);
-$server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $directory], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+// The server log goes to files: an unread pipe fills up and blocks the single-threaded server.
+$server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $directory], [
+    0 => ['pipe', 'r'],
+    1 => ['file', $directory . DIRECTORY_SEPARATOR . 'server-stdout.log', 'wb'],
+    2 => ['file', $directory . DIRECTORY_SEPARATOR . 'server-stderr.log', 'wb'],
+], $pipes);
 if (!is_resource($server)) {
     throw new RuntimeException('The local browser fixture server could not start.');
 }
@@ -128,17 +162,34 @@ try {
     }
     $widths = [(int) $singleWidth];
     foreach ($widths as $width) {
-        $result = runChromeAtViewport($chrome, $port, $directory, $width);
-        if ((int) ($result['scrollWidth'] ?? PHP_INT_MAX) > (int) ($result['innerWidth'] ?? 0) + 1) {
-            throw new RuntimeException('MediaPicker has horizontal overflow at ' . $width . ' CSS pixels.');
+        foreach (['light' => 'index.html', 'dark' => 'index-dark.html'] as $theme => $page) {
+            $result = runChromeAtViewport($chrome, $port, $directory, $width, $page);
+            if ((int) ($result['scrollWidth'] ?? PHP_INT_MAX) > (int) ($result['innerWidth'] ?? 0) + 1) {
+                throw new RuntimeException('MediaPicker has horizontal overflow at ' . $width . ' CSS pixels (' . $theme . ').');
+            }
+            if (($result['labelled'] ?? false) !== true || ($result['keyboardFocusable'] ?? false) !== true || ($result['form'] ?? false) !== true) {
+                throw new RuntimeException('The media picker controls are not correctly labelled, focusable and submittable.');
+            }
+            foreach (['contrast', 'legendPageContrast', 'legendFieldsetContrast'] as $measure) {
+                if ((float) ($result[$measure] ?? 0) < 4.5) {
+                    throw new RuntimeException('MediaPicker ' . $measure . ' is below 4.5:1 in the ' . $theme . ' theme.');
+                }
+            }
+            if (($result['darkPage'] ?? null) !== ($theme === 'dark')) {
+                throw new RuntimeException('The ' . $theme . ' Design System theme was not applied to the fixture.');
+            }
+            if (($result['pickers'] ?? 0) !== 2 || ($result['uniqueIds'] ?? false) !== true
+                || ($result['independentGroups'] ?? false) !== true || ($result['escapedLabel'] ?? false) !== true
+            ) {
+                throw new RuntimeException('Two pickers on one page must keep unique ids, separate groups and escaped text.');
+            }
+            $checks += 10;
         }
-        if (($result['labelled'] ?? false) !== true || ($result['keyboardFocusable'] ?? false) !== true || ($result['form'] ?? false) !== true) {
-            throw new RuntimeException('The media picker controls are not correctly labelled, focusable and submittable.');
+        $keyboard = runChrome($chrome, $port, $directory, $width, false, true, 'index.html', true);
+        if (!is_array($keyboard) || ($keyboard['focusOutline'] ?? '') === 'none' || ($keyboard['submitted'] ?? '') !== 'asset=two') {
+            throw new RuntimeException('Keyboard selection, focus indication or form submission failed at ' . $width . ' CSS pixels.');
         }
-        if ((float) ($result['contrast'] ?? 0) < 4.5) {
-            throw new RuntimeException('MediaPicker text contrast is below 4.5:1.');
-        }
-        $checks += 4;
+        $checks += 2;
     }
     $withoutJavascript = runChrome($chrome, $port, $directory, 390, true, false);
     if (!is_string($withoutJavascript) || str_contains($withoutJavascript, 'data-browser-result=') || str_contains($withoutJavascript, '<script')) {
@@ -167,9 +218,9 @@ try {
 }
 
 /** @return array<string, mixed> */
-function runChromeAtViewport(string $chrome, int $port, string $directory, int $targetWidth): array
+function runChromeAtViewport(string $chrome, int $port, string $directory, int $targetWidth, string $page): array
 {
-    $result = runChrome($chrome, $port, $directory, $targetWidth, false);
+    $result = runChrome($chrome, $port, $directory, $targetWidth, false, true, $page);
     if (!is_array($result) || (int) ($result['innerWidth'] ?? 0) !== $targetWidth) {
         throw new RuntimeException('Chrome DevTools did not establish the requested ' . $targetWidth . ' CSS-pixel viewport.');
     }
@@ -178,9 +229,17 @@ function runChromeAtViewport(string $chrome, int $port, string $directory, int $
 }
 
 /** @return array<string, mixed>|string */
-function runChrome(string $chrome, int $port, string $directory, int $viewportWidth, bool $disableJavascript, bool $parse = true): array|string
-{
-    $profile = $directory . DIRECTORY_SEPARATOR . 'profile-' . $viewportWidth . ($disableJavascript ? '-nojs' : '');
+function runChrome(
+    string $chrome,
+    int $port,
+    string $directory,
+    int $viewportWidth,
+    bool $disableJavascript,
+    bool $parse = true,
+    string $page = 'index.html',
+    bool $keyboard = false,
+): array|string {
+    $profile = $directory . DIRECTORY_SEPARATOR . 'profile-' . $viewportWidth . '-' . bin2hex(random_bytes(4));
     $portSocket = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
     if (!is_resource($portSocket)) {
         throw new RuntimeException('A local Chrome DevTools port could not be reserved.');
@@ -259,7 +318,7 @@ function runChrome(string $chrome, int $port, string $directory, int $viewportWi
             cdpCommand($socket, $messageId, 'Emulation.setScriptExecutionDisabled', ['value' => true]);
         }
         cdpCommand($socket, $messageId, 'Page.navigate', [
-            'url' => 'http://127.0.0.1:' . $port . ($disableJavascript ? '/index-nojs.html' : '/index.html'),
+            'url' => 'http://127.0.0.1:' . $port . '/' . ($disableJavascript ? 'index-nojs.html' : $page),
         ]);
         $expression = $parse
             ? 'document.documentElement.dataset.browserResult || ""'
@@ -281,7 +340,9 @@ function runChrome(string $chrome, int $port, string $directory, int $viewportWi
         if ($value === '') {
             throw new RuntimeException('Chrome DevTools did not return the rendered browser fixture before timeout.');
         }
-        if (!$parse) {
+        if ($keyboard) {
+            $result = keyboardSelectAndSubmit($socket, $messageId);
+        } elseif (!$parse) {
             $result = $value;
         } else {
             $decoded = json_decode($value, true);
@@ -400,6 +461,50 @@ function cdpCommand($socket, int &$messageId, string $method, array $parameters 
 
         return is_array($message['result'] ?? null) ? $message['result'] : [];
     }
+}
+
+/**
+ * Focus the checked radio with Tab, move the selection with a trusted ArrowDown key, Tab through the second
+ * picker's group to the submit button, then submit the form with Enter.
+ *
+ * @param resource $socket
+ * @return array{focusOutline: string, submitted: string}
+ */
+function keyboardSelectAndSubmit($socket, int &$messageId): array
+{
+    $key = static function (string $key, int $code) use ($socket, &$messageId): void {
+        foreach (['rawKeyDown', 'keyUp'] as $type) {
+            cdpCommand($socket, $messageId, 'Input.dispatchKeyEvent', [
+                'type' => $type, 'key' => $key, 'code' => $key, 'windowsVirtualKeyCode' => $code, 'nativeVirtualKeyCode' => $code,
+            ]);
+        }
+        if ($key === 'Enter') {
+            cdpCommand($socket, $messageId, 'Input.dispatchKeyEvent', ['type' => 'char', 'text' => "\r", 'key' => 'Enter']);
+        }
+    };
+    $evaluate = static function (string $expression) use ($socket, &$messageId): string {
+        $evaluation = cdpCommand($socket, $messageId, 'Runtime.evaluate', ['expression' => $expression, 'returnByValue' => true]);
+        $value = $evaluation['result']['value'] ?? '';
+
+        return is_string($value) ? $value : '';
+    };
+    $key('Tab', 9);
+    $focused = $evaluate('document.activeElement?.value ?? ""');
+    $key('ArrowDown', 40);
+    $outline = $evaluate('(() => { const label = document.activeElement?.closest("label"); return label ? getComputedStyle(label).outlineStyle : "none"; })()');
+    $selected = $evaluate('document.querySelector("input[name=asset]:checked")?.value ?? ""');
+    $key('Tab', 9);
+    $key('Tab', 9);
+    $onButton = $evaluate('document.activeElement?.type ?? ""') === 'submit';
+    $key('Enter', 13);
+    $submitted = '';
+    $deadline = microtime(true) + 5;
+    while (microtime(true) < $deadline && $submitted === '') {
+        usleep(100_000);
+        $submitted = $evaluate('document.documentElement.dataset.submitted ?? ""');
+    }
+
+    return ['focusOutline' => $focused === 'one' && $selected === 'two' && $onButton ? $outline : 'none', 'submitted' => $submitted];
 }
 
 /** @param resource $socket */

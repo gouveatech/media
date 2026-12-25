@@ -19,7 +19,10 @@ preview URLs as untrusted. Upload transport validation and MIME detection are de
   separate random output name for transformed images.
 - Storage path validation refuses traversal, controls, reserved Windows names and unsafe segments.
 - Image processing limits input bytes, dimensions, total pixels, output bytes and estimated working memory before
-  GD decode. Crop rectangles are checked after JPEG orientation normalization.
+  GD decode, so restricted memory yields a controlled exception instead of a fatal error. Crop rectangles are
+  checked against the oriented dimensions. Truncated JPEG data is rejected instead of being decoded with padding.
+- A failed write never deletes the destination object, which may belong to another operation.
+- Picker text rejects controls and invisible-only content.
 - Images are re-encoded, which removes EXIF and other source metadata. WebP output requires WebP support in GD.
 - MediaPicker applies UI URL validation and contextual escaping, renders native labelled radios, and uses an
   external stylesheet that remains compatible with a strict CSP.
@@ -36,3 +39,5 @@ preview URLs as untrusted. Upload transport validation and MIME detection are de
 - A valid preview URL can still point at an unauthorized application route. The caller controls URL generation and
   route access.
 - Deployments must prevent user content from being executed and should send `nosniff` and safe download headers.
+- With a Storage backend that does not report atomic writes, an interrupted write can leave a partial object; Media
+  reports its path in `MediaStorageException` and leaves reconciliation to the caller.

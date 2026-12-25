@@ -17,6 +17,13 @@ final class ImageProcessor
         'image/webp' => ImageFormat::Webp,
     ];
 
+    private const RESERVED_OVERHEAD_BYTES = 4_194_304;
+    private const TEMP_STREAM_MEMORY_BYTES = 1_048_576;
+    private const SMALL_BINS = [
+        8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512,
+        640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072,
+    ];
+
     public function __construct(private readonly MediaLimits $limits = new MediaLimits())
     {
     }
@@ -33,6 +40,8 @@ final class ImageProcessor
             throw new MediaLimitException('The image exceeds the configured input size limit.');
         }
 
+        // Byte inspection (finfo and the image header parser) needs a few MiB of its own.
+        $this->assertMemoryHeadroom(self::RESERVED_OVERHEAD_BYTES);
         $detectedMime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
         if (!is_string($detectedMime) || !isset(self::MIME_TO_FORMAT[$detectedMime])) {
             throw new InvalidMediaException('Only JPEG, PNG and WebP image bytes are accepted.');
@@ -44,17 +53,14 @@ final class ImageProcessor
         $sourceWidth = $info[0];
         $sourceHeight = $info[1];
         $this->assertDimensions($sourceWidth, $sourceHeight, 'input');
-        $this->assertWorkingSet($sourceWidth, $sourceHeight, $transform);
-
-        $source = @imagecreatefromstring($bytes);
-        if (!$source instanceof GdImage) {
-            throw new InvalidMediaException('The image decoder rejected the supplied bytes.');
-        }
-
+        $orientation = 1;
         if ($detectedMime === 'image/jpeg') {
-            $source = $this->applyOrientation($source, self::jpegOrientation($bytes));
+            // GD pads a truncated JPEG with gray rows instead of failing, so completeness is checked structurally.
+            self::assertCompleteJpeg($bytes);
+            $orientation = self::jpegOrientation($bytes);
         }
-        [$left, $top, $cropWidth, $cropHeight] = $this->cropBounds($source, $transform?->crop);
+        [$orientedWidth, $orientedHeight] = $orientation >= 5 ? [$sourceHeight, $sourceWidth] : [$sourceWidth, $sourceHeight];
+        [$left, $top, $cropWidth, $cropHeight] = $this->cropBounds($orientedWidth, $orientedHeight, $transform?->crop);
         [$targetWidth, $targetHeight] = $this->targetDimensions(
             $cropWidth,
             $cropHeight,
@@ -62,17 +68,44 @@ final class ImageProcessor
             $transform?->height,
         );
         $this->assertDimensions($targetWidth, $targetHeight, 'output');
-        $destination = $this->resample($source, $left, $top, $cropWidth, $cropHeight, $targetWidth, $targetHeight);
         $options = $transform ?? new ImageTransform();
         $format = $options->format;
         if ($format === ImageFormat::Source) {
             $format = self::MIME_TO_FORMAT[$detectedMime];
         }
-        $encoded = $this->encode($destination, $format, $options->quality);
+        $this->assertWorkingSet(
+            $sourceWidth,
+            $sourceHeight,
+            $targetWidth,
+            $targetHeight,
+            strlen($bytes),
+            $detectedMime === 'image/png',
+            in_array($orientation, [3, 5, 6, 7, 8], true),
+            $format,
+        );
 
-        if (strlen($encoded) > $this->limits->maxOutputBytes) {
-            throw new MediaLimitException('The processed image exceeds the configured output size limit.');
+        $source = @imagecreatefromstring($bytes);
+        if (!$source instanceof GdImage) {
+            throw new InvalidMediaException('The image decoder rejected the supplied bytes.');
         }
+        $source = $this->applyOrientation($source, $orientation);
+        if (imagesx($source) !== $orientedWidth || imagesy($source) !== $orientedHeight) {
+            throw new InvalidMediaException('The decoded image dimensions do not match the image header.');
+        }
+        $destination = $this->resample(
+            $source,
+            $left,
+            $top,
+            $cropWidth,
+            $cropHeight,
+            $targetWidth,
+            $targetHeight,
+            $format === ImageFormat::Jpeg,
+        );
+        // Release the decoded source before encoding so the source and the encoder buffers never coexist.
+        unset($source);
+        $encoded = $this->encode($destination, $format, $options->quality);
+        unset($destination);
 
         return new ProcessedImage(
             $encoded,
@@ -85,10 +118,8 @@ final class ImageProcessor
     }
 
     /** @return array{int, int, int, int} */
-    private function cropBounds(GdImage $source, ?CropRectangle $crop): array
+    private function cropBounds(int $width, int $height, ?CropRectangle $crop): array
     {
-        $width = imagesx($source);
-        $height = imagesy($source);
         if ($crop === null) {
             return [0, 0, $width, $height];
         }
@@ -109,8 +140,16 @@ final class ImageProcessor
         return [max(1, (int) floor($sourceWidth * $scale)), max(1, (int) floor($sourceHeight * $scale))];
     }
 
-    private function resample(GdImage $source, int $left, int $top, int $width, int $height, int $targetWidth, int $targetHeight): GdImage
-    {
+    private function resample(
+        GdImage $source,
+        int $left,
+        int $top,
+        int $width,
+        int $height,
+        int $targetWidth,
+        int $targetHeight,
+        bool $opaqueWhite,
+    ): GdImage {
         if ($targetWidth < 1 || $targetHeight < 1) {
             throw new MediaLimitException('The target image dimensions must be positive.');
         }
@@ -118,15 +157,26 @@ final class ImageProcessor
         if (!$destination instanceof GdImage) {
             throw new MediaProcessingUnavailableException('GD could not allocate the bounded output image.');
         }
-        $transparent = imagecolorallocatealpha($destination, 0, 0, 0, 127);
-        if ($transparent === false) {
-            throw new MediaProcessingUnavailableException('GD could not allocate the transparent image background.');
-        }
-        if (!imagefill($destination, 0, 0, $transparent)
-            || !imagealphablending($destination, false)
-            || !imagesavealpha($destination, true)
-        ) {
-            throw new MediaProcessingUnavailableException('GD could not prepare the bounded output image.');
+        if ($opaqueWhite) {
+            // JPEG has no alpha channel: composite transparent pixels onto white while resampling, without a
+            // second full-size background image. imagefill() is avoided: its flood-fill stack is as large as the
+            // raw image.
+            $white = imagecolorallocate($destination, 255, 255, 255);
+            if ($white === false
+                || !imagefilledrectangle($destination, 0, 0, $targetWidth - 1, $targetHeight - 1, $white)
+                || !imagealphablending($destination, true)
+            ) {
+                throw new MediaProcessingUnavailableException('GD could not prepare the opaque output image.');
+            }
+        } else {
+            $transparent = imagecolorallocatealpha($destination, 0, 0, 0, 127);
+            if ($transparent === false
+                || !imagealphablending($destination, false)
+                || !imagefilledrectangle($destination, 0, 0, $targetWidth - 1, $targetHeight - 1, $transparent)
+                || !imagesavealpha($destination, true)
+            ) {
+                throw new MediaProcessingUnavailableException('GD could not prepare the bounded output image.');
+            }
         }
         if (!@imagecopyresampled($destination, $source, 0, 0, $left, $top, $targetWidth, $targetHeight, $width, $height)) {
             throw new MediaProcessingUnavailableException('GD could not resample the image.');
@@ -140,42 +190,36 @@ final class ImageProcessor
         if ($format === ImageFormat::Webp && (!function_exists('imagewebp') || !(gd_info()['WebP Support'] ?? false))) {
             throw new MediaProcessingUnavailableException('This GD build does not support WebP encoding.');
         }
-        $background = null;
-        if ($format === ImageFormat::Jpeg) {
-            $background = imagecreatetruecolor(imagesx($image), imagesy($image));
-            if (!$background instanceof GdImage) {
-                throw new MediaProcessingUnavailableException('GD could not allocate the JPEG background.');
-            }
-            $white = imagecolorallocate($background, 255, 255, 255);
-            if ($white === false) {
-                throw new MediaProcessingUnavailableException('GD could not allocate the JPEG background color.');
-            }
-            if (!imagefill($background, 0, 0, $white)
-                || !imagecopy($background, $image, 0, 0, 0, 0, imagesx($image), imagesy($image))
-            ) {
-                throw new MediaProcessingUnavailableException('GD could not flatten the transparent image onto white.');
-            }
-            $image = $background;
+        // Encode into a temporary stream: GD writes JPEG and PNG straight to it, and an oversized result is
+        // rejected by size before it is ever loaded into PHP memory.
+        $stream = fopen('php://temp/maxmemory:' . self::TEMP_STREAM_MEMORY_BYTES, 'w+b');
+        if (!is_resource($stream)) {
+            throw new MediaProcessingUnavailableException('A temporary stream for the encoded image could not be opened.');
         }
-
-        $bufferLevel = ob_get_level();
-        ob_start();
         try {
-            $success = match ($format) {
-                ImageFormat::Jpeg => @imagejpeg($image, null, $quality),
-                ImageFormat::Png => @imagepng($image, null, (int) round((100 - $quality) * 9 / 100)),
-                ImageFormat::Webp => @imagewebp($image, null, $quality),
-                ImageFormat::Source => false,
-            };
-            $bytes = ob_get_clean();
-        } catch (\Throwable $failure) {
-            while (ob_get_level() > $bufferLevel) {
-                ob_end_clean();
+            try {
+                $success = match ($format) {
+                    ImageFormat::Jpeg => @imagejpeg($image, $stream, $quality),
+                    ImageFormat::Png => @imagepng($image, $stream, (int) round((100 - $quality) * 9 / 100)),
+                    ImageFormat::Webp => @imagewebp($image, $stream, $quality),
+                    ImageFormat::Source => false,
+                };
+            } catch (\Throwable $failure) {
+                throw new MediaProcessingUnavailableException('GD could not encode the processed image.', 0, $failure);
             }
-            throw new MediaProcessingUnavailableException('GD could not encode the processed image.', 0, $failure);
+            $status = $success ? fstat($stream) : false;
+            if (!is_array($status) || $status['size'] < 1) {
+                throw new MediaProcessingUnavailableException('GD could not encode the processed image.');
+            }
+            if ($status['size'] > $this->limits->maxOutputBytes) {
+                throw new MediaLimitException('The processed image exceeds the configured output size limit.');
+            }
+            $bytes = rewind($stream) ? stream_get_contents($stream) : false;
+        } finally {
+            fclose($stream);
         }
-        if (!$success || !is_string($bytes) || $bytes === '') {
-            throw new MediaProcessingUnavailableException('GD could not encode the processed image.');
+        if (!is_string($bytes) || strlen($bytes) !== $status['size']) {
+            throw new MediaProcessingUnavailableException('The encoded image could not be read back completely.');
         }
 
         return $bytes;
@@ -191,31 +235,90 @@ final class ImageProcessor
         }
     }
 
-    private function assertWorkingSet(int $width, int $height, ?ImageTransform $transform): void
-    {
-        $targetWidth = $width;
-        $targetHeight = $height;
-        if ($transform !== null && $transform->width !== null && $transform->height !== null) {
-            $targetWidth = min($transform->width, $width);
-            $targetHeight = min($transform->height, $height);
-        }
-        $sourcePixels = $width * $height;
-        $targetPixels = $targetWidth * $targetHeight;
-        $reservedOverheadBytes = 2_097_152;
+    /**
+     * Rejects work whose peak GD memory would not fit the configured budget or the PHP memory_limit.
+     *
+     * GD's bundled allocator counts toward memory_limit, so an under-estimate becomes a fatal error instead of a
+     * controlled exception. The estimate is the largest of the processing stages: decode (a copy of the input,
+     * plus a full RGBA row buffer for PNG), orientation (source and rotated copy), resample (source and target)
+     * and encode (target, the RGBA copy that PNG and WebP encoders make, and the encoded result).
+     */
+    private function assertWorkingSet(
+        int $sourceWidth,
+        int $sourceHeight,
+        int $targetWidth,
+        int $targetHeight,
+        int $inputBytes,
+        bool $png,
+        bool $rotates,
+        ImageFormat $format,
+    ): void {
+        $reservedOverheadBytes = self::RESERVED_OVERHEAD_BYTES;
         if ($this->limits->maxWorkingBytes <= $reservedOverheadBytes) {
             throw new MediaLimitException('The configured working-memory budget is too small for image processing.');
         }
-        $maxWorkingPixelUnits = intdiv($this->limits->maxWorkingBytes - $reservedOverheadBytes, 4);
-        if ($sourcePixels > intdiv($maxWorkingPixelUnits, 2)
-            || $targetPixels > $maxWorkingPixelUnits - ($sourcePixels * 2)
-        ) {
+        $source = self::imageBytes($sourceWidth, $sourceHeight);
+        $target = self::imageBytes($targetWidth, $targetHeight);
+        $decode = $source + self::bufferBytes($inputBytes);
+        if ($png) {
+            $decode += self::bufferBytes($sourceWidth * $sourceHeight * 4) + self::bufferBytes($sourceHeight * 8);
+        }
+        $orient = $rotates ? $source * 2 : $source;
+        $resample = $source + $target;
+        $encodedBound = intdiv($targetWidth * $targetHeight * 4 * 21, 20) + 1_048_576;
+        $encode = $target
+            + ($format === ImageFormat::Jpeg ? 0 : $target)
+            + self::bufferBytes(min($encodedBound, $this->limits->maxOutputBytes));
+        $estimatedWorkingBytes = max($decode, $orient, $resample, $encode) + $reservedOverheadBytes;
+        if ($estimatedWorkingBytes > $this->limits->maxWorkingBytes) {
             throw new MediaLimitException('The image exceeds the configured working-memory budget.');
         }
+        $this->assertMemoryHeadroom($estimatedWorkingBytes);
+    }
+
+    private function assertMemoryHeadroom(int $bytes): void
+    {
         $memoryLimit = self::parseBytes((string) ini_get('memory_limit'));
-        $estimatedWorkingBytes = (($sourcePixels * 2) + $targetPixels) * 4 + $reservedOverheadBytes;
-        if ($memoryLimit !== null && memory_get_usage(true) + $estimatedWorkingBytes > $memoryLimit) {
+        if ($memoryLimit !== null && memory_get_usage(true) + $bytes > $memoryLimit) {
             throw new MediaLimitException('The image cannot be processed inside the current PHP memory limit.');
         }
+    }
+
+    /**
+     * Real allocator footprint of a GD truecolor image. GD allocates one block per row; the PHP allocator rounds a
+     * row to a small-size bin (up to 3 KiB) or to whole 4 KiB pages, and page runs never span a 2 MiB chunk.
+     */
+    private static function imageBytes(int $width, int $height): int
+    {
+        $row = $width * 4;
+        if ($row <= 3072) {
+            foreach (self::SMALL_BINS as $bin) {
+                if ($bin >= $row) {
+                    $row = $bin;
+                    break;
+                }
+            }
+            $rows = intdiv(($row * $height * 512) + 510, 511);
+        } else {
+            $pages = intdiv($row + 4095, 4096);
+            $rowsPerChunk = intdiv(511, $pages);
+            $rows = intdiv($height + $rowsPerChunk - 1, $rowsPerChunk) * 2_097_152;
+        }
+
+        return $rows + self::bufferBytes($height * 8);
+    }
+
+    /** Real allocator footprint of one contiguous block, rounded up to whole pages or whole 2 MiB chunks. */
+    private static function bufferBytes(int $bytes): int
+    {
+        if ($bytes <= 3072) {
+            return 3072;
+        }
+        if ($bytes <= 2_093_056) {
+            return intdiv($bytes + 4095, 4096) * 4096;
+        }
+
+        return intdiv($bytes + 2_097_151, 2_097_152) * 2_097_152;
     }
 
     private static function parseBytes(string $value): ?int
@@ -273,6 +376,52 @@ final class ImageProcessor
             throw new MediaProcessingUnavailableException('GD could not normalize the JPEG orientation.');
         }
         return $rotated;
+    }
+
+    /** Walks the JPEG marker structure, including entropy-coded scans, and requires an EOI marker. */
+    private static function assertCompleteJpeg(string $bytes): void
+    {
+        $length = strlen($bytes);
+        if (substr($bytes, 0, 2) !== "\xFF\xD8") {
+            throw new InvalidMediaException('The JPEG data does not start with a JPEG header.');
+        }
+        $offset = 2;
+        $inScan = false;
+        while ($offset < $length) {
+            if ($inScan) {
+                $next = strpos($bytes, "\xFF", $offset);
+                if ($next === false) {
+                    break;
+                }
+                $offset = $next;
+            } elseif (ord($bytes[$offset]) !== 0xFF) {
+                throw new InvalidMediaException('The JPEG marker structure is invalid.');
+            }
+            while ($offset < $length && ord($bytes[$offset]) === 0xFF) {
+                $offset++;
+            }
+            if ($offset >= $length) {
+                break;
+            }
+            $marker = ord($bytes[$offset++]);
+            if ($marker === 0xD9) {
+                return;
+            }
+            if ($marker === 0x00 || $marker === 0x01 || ($marker >= 0xD0 && $marker <= 0xD7)) {
+                continue;
+            }
+            if ($offset + 2 > $length) {
+                break;
+            }
+            $segmentLength = (ord($bytes[$offset]) << 8) | ord($bytes[$offset + 1]);
+            if ($segmentLength < 2 || $offset + $segmentLength > $length) {
+                break;
+            }
+            $offset += $segmentLength;
+            $inScan = $marker === 0xDA;
+        }
+
+        throw new InvalidMediaException('The JPEG data is truncated or incomplete.');
     }
 
     private static function jpegOrientation(string $bytes): int

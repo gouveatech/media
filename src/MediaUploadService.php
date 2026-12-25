@@ -63,10 +63,15 @@ final class MediaUploadService
                 new WriteOptions(overwrite: false, mimeType: $processed->mimeType, maxBytes: $this->limits->maxOutputBytes),
             );
         } catch (Throwable $failure) {
-            try {
-                $storage->delete($destination);
-            } catch (Throwable) {
-                throw new MediaStorageException('Image storage failed and cleanup could not be confirmed.', 0, $failure);
+            // A failed write attempt does not prove that this operation owns the object at the destination: it
+            // may belong to a concurrent writer (FileAlreadyExistsException) or to nobody. It is never deleted.
+            if (!self::failedWritesLeaveNoObject($storage)) {
+                throw new MediaStorageException(
+                    'Image storage failed on a storage without atomic writes; any partial object at '
+                    . $destination->value() . ' was left in place because its ownership cannot be proven.',
+                    0,
+                    $failure,
+                );
             }
             throw $failure;
         }
@@ -81,5 +86,14 @@ final class MediaUploadService
             $processed->sha256,
             $upload->clientFilename,
         );
+    }
+
+    private static function failedWritesLeaveNoObject(StorageInterface $storage): bool
+    {
+        try {
+            return $storage->capabilities()->atomicWrites;
+        } catch (Throwable) {
+            return false;
+        }
     }
 }
