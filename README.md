@@ -4,8 +4,10 @@ Secure image uploads and processing over GouveaTech Storage, with an accessible 
 Supports PHP 8.1–8.5 and requires the GD extension. It does not require a JavaScript framework or Node.js.
 
 ```bash
-composer require gouveatech/media
+composer require gouveatech/media:^0.1
 ```
+
+Current version: 0.1.0. See the [release notes](docs/RELEASE-NOTES-v0.1.0.md) and the [changelog](CHANGELOG.md).
 
 ## Upload and process an image
 
@@ -73,10 +75,21 @@ MediaAssets::register($catalog, 'vendor/gouveatech/media/resources/media-picker.
 The caller owns authorization, tenant selection, persistence of media records, URL routing and form validation.
 The optional Multitenant integration is provided by passing a tenant-scoped Storage implementation. UI Live is
 optional; normal HTML forms remain available without it. A browser cropper is optional roadmap scope and is not
-required by this server-rendered P1.
+part of version 0.1.0.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md),
 [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md) and [`examples/basic.php`](examples/basic.php).
+
+## Limitations
+
+- GD is the required image backend; Imagick is not required. WebP needs WebP support in the GD build.
+- The optional JavaScript cropper is not part of this version.
+- A complete JPEG with corrupted scan data can decode with visual artifacts.
+- EXIF orientation is applied to JPEG only.
+- An interrupted write on Storage without atomic writes can leave a partial object; the application cleans it up
+  using the path reported in `MediaStorageException`.
+- Authorization and tenant isolation belong to the application.
+- No WCAG conformance is claimed.
 
 ## Verification
 

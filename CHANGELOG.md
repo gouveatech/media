@@ -1,13 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-12-25
+
+First stable release. See [`docs/RELEASE-NOTES-v0.1.0.md`](docs/RELEASE-NOTES-v0.1.0.md).
 
 - Add safe image upload processing over Storage with byte-verified JPEG, PNG and WebP inputs.
 - Strip image metadata, normalize JPEG EXIF orientation, and support bounded resize, crop and WebP output.
 - Add a no-JavaScript MediaPicker and optional Assets stylesheet registration.
 - Add PHP 8.1–8.5 quality and browser CI definitions.
 
-### Independent P2 audit (GT-FRAMEWORK-070)
+### Fixed by the independent audit (GT-FRAMEWORK-070)
 
 - A failed image write no longer deletes the destination object: the write does not prove ownership, and the object
   may belong to a concurrent writer. Storage without atomic writes reports `MediaStorageException` instead.

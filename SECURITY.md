@@ -1,5 +1,13 @@
 # Security policy
 
+## Supported versions
+
+| Version | Supported |
+|---|---|
+| 0.1.x | Yes |
+
+## Reporting
+
 Report a vulnerability privately through the GitHub Security Advisories page for `gouveatech/media`.
 Do not include real user uploads, credentials, access tokens or personal data in reports or test fixtures.
 
