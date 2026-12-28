@@ -4,7 +4,7 @@ Secure image uploads and processing over GouveaTech Storage, with an accessible 
 Supports PHP 8.1–8.5 and requires the GD extension. It does not require a JavaScript framework or Node.js.
 
 ```bash
-composer require gouveatech/media:^0.1
+composer require gouveatech/media:^0.2
 ```
 
 Current version: 0.1.0. See the [release notes](docs/RELEASE-NOTES-v0.1.0.md) and the [changelog](CHANGELOG.md).
@@ -96,3 +96,11 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/THREAT-MODEL.md`](doc
 Run `composer check` for strict metadata validation, PHP lint, PHPUnit, maximum-level PHPStan, online Composer audit
 and the executable example. The real-Chrome picker check takes one exact width per process, for example
 `php scripts/browser-check.php 430`; the CI matrix runs each accepted width on Ubuntu and Windows.
+
+## License
+
+Starting with `v0.2.0`, this package is source-available under the MIT License, Commons Clause 1.0 and
+GouveaTech Commercial Integration and Attribution Addendum 1.0. It permits free use, modification and
+integration into commercial software and SaaS, and restricts selling or hosting the package itself or a
+substantially equivalent derivative. Earlier releases (`v0.1.0`) remain under their original MIT terms. This is not an
+OSI-approved open source license. See [LICENSE](LICENSE).

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "650cb78f92fc343675a0bf108ae062e6",
+    "content-hash": "8d16bab802d38d408c969f7d27d5dd00",
     "packages": [
         {
             "name": "gouveatech/assets",
